@@ -59,37 +59,56 @@ jobs:
           echo "version=${pkg}" >> "$GITHUB_OUTPUT"
           echo "Releasing v${pkg} (swanlab-skill v${skill})."
 
+      # 已发布过就整轮短路：不跑测试、不重新构建、不重复上传，job 依然为绿。
+      - name: Check what is already released
+        id: state
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+
+          if curl -sf "https://pypi.org/pypi/swanlab-mcp/${VERSION}/json" > /dev/null; then
+            published=true
+          else
+            published=false
+          fi
+          echo "published=${published}" >> "$GITHUB_OUTPUT"
+
+          assets=0
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            assets="$(gh release view "$TAG" --json assets --jq '.assets | length' 2> /dev/null || echo 0)"
+          fi
+
+          if [[ "${assets:-0}" -gt 0 ]]; then
+            echo "release_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "PyPI published=${published}, release assets=${assets:-0}"
+
       - name: Run tests
+        if: steps.state.outputs.published == 'false'
         run: |
           uv sync --all-groups
           uv run pytest -q
 
       - name: Build package
+        if: steps.state.outputs.published == 'false' || steps.state.outputs.release_ready == 'false'
         run: uv build
 
-      - name: Check whether this version is already on PyPI
-        id: pypi
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-
-          if curl -sf "https://pypi.org/pypi/swanlab-mcp/${VERSION}/json" > /dev/null; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::swanlab-mcp ${VERSION} is already on PyPI; skipping upload."
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Publish to PyPI
-        if: steps.pypi.outputs.exists == 'false'
+        if: steps.state.outputs.published == 'false'
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
         run: uv publish
 
       - name: Attach artifacts to the GitHub Release
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && (steps.state.outputs.published == 'false' || steps.state.outputs.release_ready == 'false')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -107,9 +126,39 @@ jobs:
               --verify-tag
           fi
 
+      - name: Report
+        if: always() && steps.state.outcome == 'success'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PUBLISHED: ${{ steps.state.outputs.published }}
+          RELEASE_READY: ${{ steps.state.outputs.release_ready }}
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
           {
             echo "## swanlab-mcp v${VERSION}"
             echo
-            echo "PyPI: https://pypi.org/project/swanlab-mcp/${VERSION}/"
-            echo "Release: $(gh release view "$TAG" --json url --jq .url)"
+
+            if [[ "$PUBLISHED" == "true" ]]; then
+              echo "- PyPI: skipped, v${VERSION} is already published"
+            else
+              echo "- PyPI: https://pypi.org/project/swanlab-mcp/${VERSION}/"
+            fi
+
+            if [[ "$REF_TYPE" == "tag" ]]; then
+              if [[ "$RELEASE_READY" == "true" ]]; then
+                echo "- Release \`${TAG}\`: skipped, assets already attached"
+              else
+                echo "- Release: https://github.com/${REPO}/releases/tag/${TAG}"
+              fi
+            fi
+
+            if [[ "$PUBLISHED" == "true" && ( "$REF_TYPE" != "tag" || "$RELEASE_READY" == "true" ) ]]; then
+              echo
+              echo "Nothing to do for v${VERSION}."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
