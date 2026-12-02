@@ -1,39 +1,73 @@
 """SwanLab MCP Server."""
 
-from mcp.server.fastmcp import FastMCP
-from swanlab import Api
+from pathlib import Path
+from typing import Annotated, Any, Dict, Optional
 
-from .config import get_config
+from fastmcp import FastMCP, Skill
+from fastmcp.skills.provider import SkillCatalogProvider
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
 from .meta.info import get_server_name_with_version
-from .tools import register_metric_tools, register_project_tools, register_run_tools, register_workspace_tools
 
 
-def create_mcp_server():
-    # Load configuration
-    config = get_config()
-
-    # Initialize SwanLab API
-    swanlab_api = Api(api_key=config.api_key, host=config.host)
+def create_mcp_server(*, skill_dir: Optional[Path] = None) -> FastMCP:
+    # Locate bundled swanlab-skill directory
+    resolved_skill_dir = (skill_dir or Path(__file__).resolve().parent / "skills" / "swanlab-skill").resolve()
+    if not (resolved_skill_dir / "SKILL.md").is_file():
+        raise FileNotFoundError(
+            f"Bundled swanlab-skill not found at '{resolved_skill_dir}'. Run `python scripts/sync_skills.py`."
+        )
 
     # Initialize MCP server
     mcp = FastMCP(
         name=get_server_name_with_version(),
         instructions="""
-        A Model Context Protocol (MCP) server for SwanLab - a collaborative machine learning experiment tracking platform.
+        SwanLab MCP server delivering the official `swanlab-skill` via Skills over MCP.
 
-        This server provides tools to:
-        - Query workspace metadata and workspace projects
-        - Query project metadata and project runs
-        - Query run metadata, config, requirements and environment profile
-        - Query run metrics as structured tables
-
-        All operations require a valid SWANLAB_API_KEY set in the environment.
+        Load `swanlab-skill` via the MCP Skills extension or MCP resources, or call `swanlab_skill_read`
+        starting with `SKILL.md` to progressively read references and helper scripts on demand.
+        Execute SwanLab CLI queries (`swanlab api ...`) and tracking scripts directly in the local shell.
         """,
     )
 
-    # Register all tools
-    register_workspace_tools(mcp, swanlab_api)
-    register_project_tools(mcp, swanlab_api)
-    register_run_tools(mcp, swanlab_api)
-    register_metric_tools(mcp, swanlab_api)
+    # Register bundled swanlab-skill via Skills over MCP and standard MCP resources
+    skill = Skill.from_directory(resolved_skill_dir)
+    mcp.add_provider(SkillCatalogProvider([skill]))
+
+    # Fallback read tool for coding-agent clients that only discover MCP tools
+    @mcp.tool(
+        name="swanlab_skill_read",
+        description=(
+            "Read a file from the bundled `swanlab-skill` (default: `SKILL.md`) for progressive disclosure "
+            "of SwanLab SDK, `swanlab api` CLI, concepts, analysis guides, and plotting scripts."
+        ),
+        annotations=ToolAnnotations(
+            title="Read bundled swanlab-skill file",
+            readOnlyHint=True,
+        ),
+    )
+    def read_skill_file(
+        path: Annotated[
+            str,
+            Field(
+                description=(
+                    "Relative path inside `swanlab-skill` (e.g. 'SKILL.md', 'references/CLI_REFERENCE.md', "
+                    "'references/SWANLAB_CONCEPTS.md', 'references/ANALYSIS_GUIDE.md', 'references/SDK_QUICKSTART.md')."
+                )
+            ),
+        ] = "SKILL.md",
+    ) -> Dict[str, Any]:
+        # Lookup against skill.files whitelist prevents path traversal and matches SkillCatalogProvider verbatim
+        normalized = path.strip().replace("\\", "/")
+        available = sorted(skill.files)
+        raw = skill.files.get(normalized)
+        if raw is None:
+            raise ValueError(f"Skill file '{path}' not found. Available files: {available}")
+        return {
+            "path": normalized,
+            "available_files": available,
+            "content": raw.decode("utf-8"),
+        }
+
     return mcp

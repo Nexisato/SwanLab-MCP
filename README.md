@@ -2,166 +2,68 @@
 
 # SwanLab MCP Server
 
-[![][github-shield]][github-shield-link] &nbsp;  &nbsp; [![][pypi-version-shield]][pypi-version-shield-link] &nbsp;  &nbsp; [![][license-shield]][license-shield-link]
+[![][github-shield]][github-shield-link] &nbsp; [![][pypi-version-shield]][pypi-version-shield-link] &nbsp; [![][license-shield]][license-shield-link]
 
 </div>
 
+> A Model Context Protocol (MCP) server implementation for SwanLab via Skills over MCP, combining SwanLab-OpenAPI & FastMCP.
 
-> A Model Context Protocol (MCP) server implementation for SwanLab, combining SwanLab-OpenAPI & FastMCP.
+## Features
 
-## ✨ Features
+- **Skills over MCP**: Publishes `swanlab-skill` directly through `io.modelcontextprotocol/skills` (`skills/list`, `skills/get`, `resources/read`) with automatic fallback to standard MCP resources.
+- **Universal Coding-Agent Compatibility**: Provides a single read-only tool `swanlab_skill_read` so clients that only discover MCP tools can progressively load `SKILL.md`, `references/*.md`, and `scripts/*.py` on demand.
+- **Zero Auth Coupling**: Starts immediately without requiring `SWANLAB_API_KEY` or `.netrc`; agents execute `swanlab api ... --save` and helper scripts directly in the local shell.
 
-### Core Features
+## Quick Start
 
-- **Workspace Queries** - List accessible workspaces and enumerate workspace projects
-- **Project Queries** - List projects and inspect a specific project with run summaries
-- **Run Queries** - Inspect runs with normalized fields (`id`, `state`, `profile`, `user`)
-- **Metric Queries** - Fetch metric tables with consistent `columns`, `rows`, and `total`
-- **API Integration** - Provide read-only access through SwanLab OpenAPI (`swanlab.Api`)
-
-### Tech Stack
-
-- **Language**: Python 3.12+
-- **Core Framework**: FastMCP (v2.14.4+)
-- **API Client**: SwanLab SDK
-- **Config Management**: Pydantic Settings
-
-## 🚀 Quick Start
-
-### ❗️Configuration
-
-Add the following configuration to your relative mcp config list
+### MCP Client Configuration
 
 ```json
 {
-  "mcpServers": 
-    ...
-    {
+  "mcpServers": {
     "swanlab-mcp": {
       "command": "uvx",
-      "args": ["--from", "swanlab-mcp", "swanlab_mcp", "--transport", "stdio"],
-      "env": {
-        "SWANLAB_API_KEY": "your_api_key_here"
-      }
+      "args": ["--from", "swanlab-mcp", "swanlab_mcp", "--transport", "stdio"]
     }
   }
 }
 ```
 
-For `Claude Code` Users, you can config like this:
+For Claude Code:
 
 ```bash
-claude mcp add --env SWANLAB_API_KEY=<your_api_key> -- swanlab_mcp uvx --from swanlab-mcp swanlab_mcp --transport stdio
+claude mcp add -- swanlab-mcp uvx --from swanlab-mcp swanlab_mcp --transport stdio
 ```
 
-### Prerequisites
+Install `swanlab` locally and authenticate once with `swanlab login` so your coding agent can run `swanlab api` queries in its shell.
 
-- Python >= 3.12
-- SwanLab API Key (get it from [SwanLab](https://swanlab.cn))
-
-### Installation
+### Development
 
 ```bash
-# Using uv (recommended)
-uv sync
-
-# Or using pip
-pip install -e .
-```
-
-### Configuration
-
-#### Environment Variables
-
-Create a `.env` file and configure your API key:
-
-```bash
-cp .env.template .env
-```
-
-Edit the `.env` file:
-
-```env
-SWANLAB_API_KEY=your_api_key_here
+uv sync --all-groups
+uv run python scripts/sync_skills.py
+uv run pytest
+uv run ruff check .
 ```
 
 ### Running
 
 ```bash
-# Using stdio transport (default)
-python -m swanlab_mcp
-
-# Or using CLI
-python -m swanlab_mcp --transport stdio
-
-# Check version
-python -m swanlab_mcp --version
+uv run swanlab_mcp --transport stdio
+uv run swanlab_mcp --version
 ```
 
-### Usage
+## Exposed Surface
 
-After configuration, restart Claude Desktop to interact with SwanLab via the MCP protocol.
+- **Skills over MCP**: `skill://swanlab-skill/SKILL.md` plus all bundled `references/` and `scripts/` files.
+- **MCP Resources**: Standard `resources/list` and `resources/read` access to the bundled skill files.
+- **Tool (`1`)**: `swanlab_skill_read(path="SKILL.md")` — progressively read any relative file inside `swanlab-skill`.
 
-Available Tools:
-- `swanlab_list_workspaces` - List workspaces
-- `swanlab_get_workspace` - Get workspace details
-- `swanlab_list_projects_in_workspace` - List projects in one workspace
-- `swanlab_list_projects` - List projects
-- `swanlab_get_project` - Get project details
-- `swanlab_list_runs_in_project` - List runs in one project
-- `swanlab_list_runs` - List runs with optional filters (`state`, `config.*`)
-- `swanlab_get_run` - Get run details
-- `swanlab_get_run_config` - Get run config
-- `swanlab_get_run_metadata` - Get run metadata
-- `swanlab_get_run_requirements` - Get run requirements
-- `swanlab_list_run_metric_keys` - List available metric keys for a run
-- `swanlab_get_run_metrics` - Get run metric table
-
-Resource Definitions:
-- **workspace**: collection of projects (`PERSON` or `TEAM`) identified by `username`.
-- **project**: collection of runs identified by `path = username/project_name`.
-- **run**: single experiment identified by `path = username/project_name/experiment_id`.
-- **metric**: tabular run history returned as `{path, keys, x_axis, sample, columns, rows, total}`.
-
-## 🛠️ Development
-
-### Code Formatting
-
-```bash
-# Using Makefile
-make format
-
-# Or manually
-uvx isort . --skip-gitignore
-uvx ruff format . --quiet
-```
-
-### Lint Check
-
-```bash
-uvx ruff check .
-```
-
-### Pre-commit Hooks
-
-```bash
-bash scripts/install-hooks.sh
-```
-
-## 📚 References & Acknowledgements
-
-- [SwanLab](https://github.com/SwanHubX/SwanLab)
-- [Model Context Protocol](https://modelcontextprotocol.io/docs/getting-started/intro)
-- [FastMCP v2](https://github.com/jlowin/fastmcp)
-- [modelscope-mcp-server](https://github.com/modelscope/modelscope-mcp-server)
-- [TrackIO-mcp-server](https://github.com/fcakyon/trackio-mcp)
-- [Simple-Wandb-mcp-server](https://github.com/tsilva/simple-wandb-mcp-server)
-
-## 📄 License
+## License
 
 MIT License
 
-[license-shield]: https://img.shields.io/badge/license-MIT%202.0-e0e0e0?labelColor=black&style=flat-square "License"
+[license-shield]: https://img.shields.io/badge/license-MIT-e0e0e0?labelColor=black&style=flat-square "License"
 [license-shield-link]: https://github.com/Nexisato/SwanLab-MCP/blob/main/LICENSE
 
 [github-shield]: https://img.shields.io/badge/GitHub-black?logo=github&style=flat-square "GitHub"
