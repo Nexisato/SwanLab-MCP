@@ -1,39 +1,93 @@
 name: Publish to PyPI
 
+# 打 vX.Y.Z tag 即发布（在网页上新建 Release 时勾选新 tag 也一样）。
 on:
   push:
     tags:
       - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-${{ github.ref_name }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    name: Build and publish
+    # ubuntu-slim: 1 vCPU / 5 GB 容器化 runner，单 job 上限 15 分钟，本流程足够。
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v4
+      - uses: astral-sh/setup-uv@v4
         with:
           version: "latest"
 
-      - name: Sync Dependencies
-        run: uv sync
+      - name: Check versions and release state
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
 
-      - name: Build Package
+          v="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/swanlab_mcp/_version.py)"
+          [[ -n "$v" ]] || { echo "::error::No __version__ found in _version.py"; exit 1; }
+          [[ "$GITHUB_REF_TYPE" != "tag" || "v$v" == "$GITHUB_REF_NAME" ]] \
+            || { echo "::error::Tag $GITHUB_REF_NAME does not match package version v$v"; exit 1; }
+
+          curl -sf "https://pypi.org/pypi/swanlab-mcp/$v/json" -o /dev/null && on_pypi=true || on_pypi=false
+
+          assets=0
+          [[ "$GITHUB_REF_TYPE" != "tag" ]] \
+            || assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets | length' 2> /dev/null || echo 0)"
+
+          # 已经在 PyPI 且 Release 已挂资产 = 无事可做，整轮短路（job 仍为绿）
+          skip=false
+          [[ "$on_pypi" != "true" || "$assets" -eq 0 ]] || skip=true
+
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "on_pypi=$on_pypi" >> "$GITHUB_OUTPUT"
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
+          echo "v${v}: on_pypi=${on_pypi}, release_assets=${assets}, skip=${skip}"
+          [[ "$skip" != "true" ]] || echo "swanlab-mcp v${v} 已发布，跳过。" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run tests
+        if: steps.state.outputs.skip != 'true'
+        run: |
+          uv sync --all-groups
+          uv run pytest -q
+
+      - name: Build package
+        if: steps.state.outputs.skip != 'true'
         run: uv build
 
       - name: Publish to PyPI
+        if: steps.state.outputs.on_pypi != 'true'
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
         run: uv publish
 
-      - run: cp dist/*.whl .
+      # PyPI 已发布但 Release 缺资产时会走到这里补挂，因此仍按 tag 触发
+      - name: Create or update the GitHub Release
+        if: github.ref_type == 'tag' && steps.state.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
 
-      - name: Release
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
-            *.whl
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --title "swanlab-mcp $tag" --generate-notes --verify-tag
+          fi
