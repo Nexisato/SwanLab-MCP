@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp.skills.client import SkillsClientExtension
 
+import swanlab_mcp
 from swanlab_mcp.server import create_mcp_server
 
 EXPECTED_SKILL_FILES = {
@@ -78,6 +80,17 @@ async def test_fallback_read_tool_progressive_disclosure_and_path_safety() -> No
 
         with pytest.raises(ToolError, match="not found"):
             await client.call_tool("swanlab_skill_read", {"path": "references/MISSING.md"})
+
+
+def test_package_version_matches_bundled_skill_version() -> None:
+    """The package version must track the bundled skill version so a single bump releases both."""
+    skill_md = Path(swanlab_mcp.__file__).resolve().parent / "skills" / "swanlab-skill" / "SKILL.md"
+    frontmatter = skill_md.read_text(encoding="utf-8").split("---")[1]
+    match = re.search(r'^  version:\s*"([^"]+)"\s*$', frontmatter, re.MULTILINE)
+    assert match is not None, "Expected exactly one metadata.version in SKILL.md frontmatter"
+    assert match.group(1) == swanlab_mcp.__version__, (
+        f"Bundled swanlab-skill is v{match.group(1)} but swanlab-mcp is v{swanlab_mcp.__version__}; bump them together"
+    )
 
 
 def test_stdio_handshake_works_without_swanlab_credentials(tmp_path: Path) -> None:

@@ -44,7 +44,7 @@ def create_mcp_server(*, skill_dir: Optional[Path] = None) -> FastMCP:
         ),
         annotations=ToolAnnotations(
             title="Read bundled swanlab-skill file",
-            readOnlyHint=True,
+            read_only_hint=True,
         ),
     )
     def read_skill_file(
