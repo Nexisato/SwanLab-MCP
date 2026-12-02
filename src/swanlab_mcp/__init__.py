@@ -1,5 +1,4 @@
 from ._version import __version__
-from .config import SwanLabConfig
 
 
 def main() -> None:
@@ -9,4 +8,4 @@ def main() -> None:
     cli_main()
 
 
-__all__ = ["main", "__version__", "SwanLabConfig"]
+__all__ = ["main", "__version__"]

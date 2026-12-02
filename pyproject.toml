@@ -7,11 +7,7 @@ license = { text = "MIT" }
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "fastmcp>=2.14.4",
-    "pandas",
-    "pydantic-settings>=2.0.0",
-    "python-dotenv>=1.2.1",
-    "swanlab",
+    "fastmcp>=4.2.0",
 ]
 
 [build-system]
@@ -20,26 +16,39 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/swanlab_mcp"]
+artifacts = ["src/swanlab_mcp/skills/**"]
 
 [project.scripts]
 swanlab_mcp = "swanlab_mcp.cli:main"
 
 [dependency-groups]
-dev = ["pre-commit>=4.3.0", "ruff>=0.14.3"]
+dev = [
+    "pre-commit>=4.3.0",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.14.3",
+]
 
 [tool.hatch.version]
 path = "src/swanlab_mcp/_version.py"
 
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 122
 target-version = "py312"
 include = ["**/*.py", "**/*.pyi"]
-src = ["src"]
-exclude = [".git", ".ruff_cache", ".venv", "__pycache__", "build", "dist"]
+src = ["src", "tests"]
+exclude = [".git", ".ruff_cache", ".venv", "__pycache__", "build", "dist", "src/swanlab_mcp/skills"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["constants", "tools"]
+known-first-party = ["swanlab_mcp"]
 
 [tool.ruff.format]
 quote-style = "double"

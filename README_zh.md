@@ -2,169 +2,68 @@
 
 # SwanLab MCP Server
 
-[![][github-shield]][github-shield-link]  &nbsp; [![][pypi-version-shield]][pypi-version-shield-link]  &nbsp; [![][license-shield]][license-shield-link]
-
+[![][github-shield]][github-shield-link] &nbsp; [![][pypi-version-shield]][pypi-version-shield-link] &nbsp; [![][license-shield]][license-shield-link]
 
 </div>
 
+> 基于 FastMCP 4.2 与 Skills over MCP 构建的轻量级 SwanLab MCP 服务端。
 
-> SwanLab-MCP-Server 是一个基于 Python 的 MCP（Model Context Protocol）服务器实现，结合了 SwanLab-OpenAPI 和 FastMCP 框架。
+## 功能特性
 
-## ✨ 功能特性
+- **Skills over MCP**：通过 `io.modelcontextprotocol/skills` 扩展直接分发 `swanlab-skill`（`skills/list`、`skills/get`、`resources/read`），同时向下兼容标准 MCP 资源读取。
+- **全终端客户端兼容**：提供单个只读工具 `swanlab_skill_read`，使仅支持发现 MCP 工具的客户端也能从 `SKILL.md` 起步，按需渐进式读取 `references/` 与 `scripts/` 文件。
+- **零鉴权启动耦合**：服务端本身仅依赖 `fastmcp`，无需配置 `SWANLAB_API_KEY` 即可启动；Agent 读完指引后通过本机终端直接执行 `swanlab api ... --save` 与绘图脚本。
 
-### 核心功能
+## 快速开始
 
-- **工作空间查询** - 列出可访问空间，并查看空间下项目
-- **项目查询** - 列出项目并查看指定项目详情与实验列表
-- **实验查询** - 统一返回 run 定义（`id`、`state`、`profile`、`user`）
-- **指标查询** - 统一返回指标表结构（`columns`、`rows`、`total`）
-- **API 集成** - 基于 SwanLab OpenAPI（`swanlab.Api`）提供只读访问
-
-### 技术栈
-
-- **语言**: Python 3.12+
-- **核心框架**: FastMCP (v2.14.4+)
-- **API 客户端**: SwanLab SDK
-- **配置管理**: Pydantic Settings
-
-## 🚀 快速开始
-
-
-### ❗️重要【配置方式】
-
-在你对应的 mcp 配置文件中赋值如下配置 (如 `cursor`, `claude code`, 或许也可以手动实现？) 
+### MCP 客户端配置
 
 ```json
 {
-  "mcpServers": 
-    ...
-    {
+  "mcpServers": {
     "swanlab-mcp": {
       "command": "uvx",
-      "args": ["--from", "swanlab-mcp", "swanlab_mcp", "--transport", "stdio"],
-      "env": {
-        "SWANLAB_API_KEY": "your_api_key_here"
-      }
+      "args": ["--from", "swanlab-mcp", "swanlab_mcp", "--transport", "stdio"]
     }
   }
 }
 ```
-对于 `Claude Code` 用户，可以一次性配置：
+
+Claude Code 配置命令：
 
 ```bash
-claude mcp add --env SWANLAB_API_KEY=<your_api_key> -- swanlab_mcp uvx --from swanlab-mcp swanlab_mcp --transport stdio
+claude mcp add -- swanlab-mcp uvx --from swanlab-mcp swanlab_mcp --transport stdio
 ```
 
-### 环境要求
+在本机安装 `swanlab` 并执行一次 `swanlab login`，即可配合 Coding Agent 直接运行 `swanlab api` 查询实验数据。
 
-- Python >= 3.12
-- SwanLab API Key（从 [SwanLab](https://swanlab.cn) 获取）
-
-### 安装
+### 本地开发与测试
 
 ```bash
-# 使用 uv 安装（推荐）
-uv sync
-
-# 或使用 pip
-pip install -e .
-```
-
-### 配置
-
-#### 环境变量
-
-创建 `.env` 文件并配置 API 密钥：
-
-```bash
-cp .env.template .env
-```
-
-编辑 `.env` 文件：
-
-```env
-SWANLAB_API_KEY=your_api_key_here
+uv sync --all-groups
+uv run python scripts/sync_skills.py
+uv run pytest
+uv run ruff check .
 ```
 
 ### 运行
 
 ```bash
-# 使用 stdio 传输（默认）
-python -m swanlab_mcp
-
-# 或使用 CLI
-python -m swanlab_mcp --transport stdio
-
-# 查看版本
-python -m swanlab_mcp --version
+uv run swanlab_mcp --transport stdio
+uv run swanlab_mcp --version
 ```
 
-### 使用
+## 对外能力
 
-配置完成后，重启 Claude Desktop，即可通过 MCP 协议与 SwanLab 进行交互。
+- **Skills over MCP**：`skill://swanlab-skill/SKILL.md` 及配套 `references/`、`scripts/` 文件。
+- **MCP Resources**：标准 `resources/list` 与 `resources/read` 接口访问同一份 Skill 文件。
+- **工具（1 个）**：`swanlab_skill_read(path="SKILL.md")` — 按相对路径渐进式读取 `swanlab-skill` 中的指定文件。
 
-可用工具：
-- `swanlab_list_workspaces` - 列出工作空间
-- `swanlab_get_workspace` - 获取工作空间详情
-- `swanlab_list_projects_in_workspace` - 列出空间中的项目
-- `swanlab_list_projects` - 列出项目
-- `swanlab_get_project` - 获取项目详情
-- `swanlab_list_runs_in_project` - 列出项目中的实验
-- `swanlab_list_runs` - 列出实验（支持 `state`、`config.*` 过滤）
-- `swanlab_get_run` - 获取实验详情
-- `swanlab_get_run_config` - 获取实验配置
-- `swanlab_get_run_metadata` - 获取实验环境元信息
-- `swanlab_get_run_requirements` - 获取实验依赖信息
-- `swanlab_list_run_metric_keys` - 列出实验可用的指标键名
-- `swanlab_get_run_metrics` - 获取实验指标表
-
-资源定义：
-- **workspace**：项目集合，对应研发空间（`PERSON`/`TEAM`），唯一标识 `username`。
-- **project**：实验集合，唯一标识 `path = username/project_name`。
-- **run**：单次实验，唯一标识 `path = username/project_name/experiment_id`。
-- **metric**：实验指标时序表，统一返回 `{path, keys, x_axis, sample, columns, rows, total}`。
-
-## 🛠️ 开发
-
-### 代码格式化
-
-```bash
-# 使用 Makefile
-make format
-
-# 或手动执行
-uvx isort . --skip-gitignore
-uvx ruff format . --quiet
-```
-
-### Lint 检查
-
-```bash
-uvx ruff check .
-```
-
-### Pre-commit 钩子
-
-```bash
-bash scripts/install-hooks.sh
-```
-
-## 📚 参考资料
-
-- [SwanLab](https://github.com/SwanHubX/SwanLab)
-- [Model Context Protocol](https://modelcontextprotocol.io/docs/getting-started/intro)
-- [FastMCP v2](https://github.com/jlowin/fastmcp)
-- [modelscope-mcp-server](https://github.com/modelscope/modelscope-mcp-server)
-- [TrackIO-mcp-server](https://github.com/fcakyon/trackio-mcp)
-- [Simple-Wandb-mcp-server](https://github.com/tsilva/simple-wandb-mcp-server)
-
-## 📄 许可证
+## 许可证
 
 MIT License
 
-
-
-[license-shield]: https://img.shields.io/badge/license-MIT%202.0-e0e0e0?labelColor=black&style=flat-square "License"
+[license-shield]: https://img.shields.io/badge/license-MIT-e0e0e0?labelColor=black&style=flat-square "License"
 [license-shield-link]: https://github.com/Nexisato/SwanLab-MCP/blob/main/LICENSE
 
 [github-shield]: https://img.shields.io/badge/GitHub-black?logo=github&style=flat-square "GitHub"
@@ -172,4 +71,3 @@ MIT License
 
 [pypi-version-shield]: https://img.shields.io/pypi/v/swanlab-mcp?color=c4f042&labelColor=black&style=flat-square "PyPI"
 [pypi-version-shield-link]: https://pypi.org/project/swanlab-mcp/
-

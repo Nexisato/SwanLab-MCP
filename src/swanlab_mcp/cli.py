@@ -43,14 +43,12 @@ def main() -> None:
     # Create and configure the MCP server
     try:
         mcp = create_mcp_server()
-        print(f"MCP server created successfully on transport {args.transport}")
     except Exception as e:
         print(f"Error creating MCP server: {e}", file=sys.stderr)
         sys.exit(1)
 
     try:
-        print(f"Starting MCP server on transport {args.transport}...")
-        mcp.run(transport=args.transport)
+        mcp.run(transport=args.transport, show_banner=False)
     except KeyboardInterrupt:
         print(f"\nShutting down {get_server_name()}...", file=sys.stderr)
         sys.exit(0)
