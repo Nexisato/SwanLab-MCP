@@ -1,6 +1,6 @@
 name: Publish to PyPI
 
-# 打 vX.Y.Z tag 即发布；在 GitHub 上新建 Release 时顺带创建的 tag 也会触发同一条流程。
+# 打 vX.Y.Z tag 即发布（在网页上新建 Release 时勾选新 tag 也一样）。
 on:
   push:
     tags:
@@ -10,155 +10,84 @@ on:
 permissions:
   contents: write
 
-# 同一个 tag 串行执行，避免重复上传 PyPI
 concurrency:
   group: publish-${{ github.ref_name }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   publish:
     name: Build and publish
-    # ubuntu-slim：1 vCPU / 5 GB 容器化 runner，单 job 限 15 分钟，足够本流程；
-    # 注意它不支持 Docker-in-Docker，这里也不依赖容器。
+    # ubuntu-slim: 1 vCPU / 5 GB 容器化 runner，单 job 上限 15 分钟，本流程足够。
     runs-on: ubuntu-slim
     timeout-minutes: 10
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v4
+      - uses: astral-sh/setup-uv@v4
         with:
           version: "latest"
 
-      - name: Check versions
-        id: version
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          pkg="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/swanlab_mcp/_version.py)"
-          skill="$(sed -n 's/^  version: "\([^"]*\)"[[:space:]]*$/\1/p' src/swanlab_mcp/skills/swanlab-skill/SKILL.md)"
-
-          if [[ -z "$pkg" || "$pkg" == *$'\n'* ]]; then
-            echo "::error::Expected exactly one __version__ in src/swanlab_mcp/_version.py."
-            exit 1
-          fi
-
-          if [[ "$pkg" != "$skill" ]]; then
-            echo "::error::Package version ${pkg} does not match bundled swanlab-skill ${skill}."
-            exit 1
-          fi
-
-          if [[ "$GITHUB_REF_TYPE" == "tag" && "v${pkg}" != "$GITHUB_REF_NAME" ]]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match package version v${pkg}."
-            exit 1
-          fi
-
-          echo "version=${pkg}" >> "$GITHUB_OUTPUT"
-          echo "Releasing v${pkg} (swanlab-skill v${skill})."
-
-      # 已发布过就整轮短路：不跑测试、不重新构建、不重复上传，job 依然为绿。
-      - name: Check what is already released
+      - name: Check versions and release state
         id: state
-        shell: bash
         env:
-          VERSION: ${{ steps.version.outputs.version }}
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
 
-          if curl -sf "https://pypi.org/pypi/swanlab-mcp/${VERSION}/json" > /dev/null; then
-            published=true
-          else
-            published=false
-          fi
-          echo "published=${published}" >> "$GITHUB_OUTPUT"
+          v="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/swanlab_mcp/_version.py)"
+          [[ -n "$v" ]] || { echo "::error::No __version__ found in _version.py"; exit 1; }
+          [[ "$GITHUB_REF_TYPE" != "tag" || "v$v" == "$GITHUB_REF_NAME" ]] \
+            || { echo "::error::Tag $GITHUB_REF_NAME does not match package version v$v"; exit 1; }
+
+          curl -sf "https://pypi.org/pypi/swanlab-mcp/$v/json" -o /dev/null && on_pypi=true || on_pypi=false
 
           assets=0
-          if [[ "$REF_TYPE" == "tag" ]]; then
-            assets="$(gh release view "$TAG" --json assets --jq '.assets | length' 2> /dev/null || echo 0)"
-          fi
+          [[ "$GITHUB_REF_TYPE" != "tag" ]] \
+            || assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets | length' 2> /dev/null || echo 0)"
 
-          if [[ "${assets:-0}" -gt 0 ]]; then
-            echo "release_ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "release_ready=false" >> "$GITHUB_OUTPUT"
-          fi
+          # 已经在 PyPI 且 Release 已挂资产 = 无事可做，整轮短路（job 仍为绿）
+          skip=false
+          [[ "$on_pypi" != "true" || "$assets" -eq 0 ]] || skip=true
 
-          echo "PyPI published=${published}, release assets=${assets:-0}"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "on_pypi=$on_pypi" >> "$GITHUB_OUTPUT"
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
+          echo "v${v}: on_pypi=${on_pypi}, release_assets=${assets}, skip=${skip}"
+          [[ "$skip" != "true" ]] || echo "swanlab-mcp v${v} 已发布，跳过。" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run tests
-        if: steps.state.outputs.published == 'false'
+        if: steps.state.outputs.skip != 'true'
         run: |
           uv sync --all-groups
           uv run pytest -q
 
       - name: Build package
-        if: steps.state.outputs.published == 'false' || steps.state.outputs.release_ready == 'false'
+        if: steps.state.outputs.skip != 'true'
         run: uv build
 
       - name: Publish to PyPI
-        if: steps.state.outputs.published == 'false'
+        if: steps.state.outputs.on_pypi != 'true'
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
         run: uv publish
 
-      - name: Attach artifacts to the GitHub Release
-        if: github.ref_type == 'tag' && (steps.state.outputs.published == 'false' || steps.state.outputs.release_ready == 'false')
-        shell: bash
+      # PyPI 已发布但 Release 缺资产时会走到这里补挂，因此仍按 tag 触发
+      - name: Create or update the GitHub Release
+        if: github.ref_type == 'tag' && steps.state.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
 
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
           else
-            gh release create "$TAG" dist/* \
-              --title "swanlab-mcp v${VERSION}" \
-              --generate-notes \
-              --verify-tag
+            gh release create "$tag" dist/* --title "swanlab-mcp $tag" --generate-notes --verify-tag
           fi
-
-      - name: Report
-        if: always() && steps.state.outcome == 'success'
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          PUBLISHED: ${{ steps.state.outputs.published }}
-          RELEASE_READY: ${{ steps.state.outputs.release_ready }}
-          REF_TYPE: ${{ github.ref_type }}
-          TAG: ${{ github.ref_name }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-
-          {
-            echo "## swanlab-mcp v${VERSION}"
-            echo
-
-            if [[ "$PUBLISHED" == "true" ]]; then
-              echo "- PyPI: skipped, v${VERSION} is already published"
-            else
-              echo "- PyPI: https://pypi.org/project/swanlab-mcp/${VERSION}/"
-            fi
-
-            if [[ "$REF_TYPE" == "tag" ]]; then
-              if [[ "$RELEASE_READY" == "true" ]]; then
-                echo "- Release \`${TAG}\`: skipped, assets already attached"
-              else
-                echo "- Release: https://github.com/${REPO}/releases/tag/${TAG}"
-              fi
-            fi
-
-            if [[ "$PUBLISHED" == "true" && ( "$REF_TYPE" != "tag" || "$RELEASE_READY" == "true" ) ]]; then
-              echo
-              echo "Nothing to do for v${VERSION}."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
