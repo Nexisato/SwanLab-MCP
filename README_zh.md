@@ -30,6 +30,14 @@ SwanLab MCP Server 把官方的 [`swanlab-skill`](https://github.com/SwanHubX/Sw
 
 ## 快速开始
 
+如果你正在使用 Claude Code、Codex 等 coding agent，直接将下面这段话发给它即可自动完成安装：
+
+```text
+Fetch the installation guide and follow it: https://raw.githubusercontent.com/Nexisato/SwanLab-MCP/main/README.md
+```
+
+手动安装也很简单。
+
 ### 1. 安装并登录
 
 ```bash
@@ -40,6 +48,28 @@ swanlab login          # 粘贴 https://swanlab.cn 上的 API Key
 只需要做一次，之后服务端和助手都复用它。
 
 ### 2. 接入 MCP
+
+Claude Code：
+
+```bash
+claude mcp add -- swanlab-mcp uvx --from swanlab-mcp swanlab_mcp --transport stdio
+```
+
+Codex：
+
+```bash
+codex mcp add swanlab-mcp -- uvx --from swanlab-mcp swanlab_mcp --transport stdio
+```
+
+Codex 会把它写进 `~/.codex/config.toml`，等价于手动加一段：
+
+```toml
+[mcp_servers.swanlab-mcp]
+command = "uvx"
+args = ["--from", "swanlab-mcp", "swanlab_mcp", "--transport", "stdio"]
+```
+
+其他客户端在配置里加上：
 
 ```json
 {
@@ -52,11 +82,7 @@ swanlab login          # 粘贴 https://swanlab.cn 上的 API Key
 }
 ```
 
-Claude Code 一行就能加：
-
-```bash
-claude mcp add -- swanlab-mcp uvx --from swanlab-mcp swanlab_mcp --transport stdio
-```
+> `uvx` 会在首次运行时从 PyPI 自动拉取 `swanlab-mcp`，无需提前安装。若希望安装到当前环境，可执行 `pip install swanlab-mcp`，并把上面的 `uvx --from swanlab-mcp` 换成 `swanlab_mcp`；`swanlab_mcp --version` 可用于确认安装结果。
 
 ### 3. 直接提问
 
