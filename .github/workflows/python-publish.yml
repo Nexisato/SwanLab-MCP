@@ -44,7 +44,8 @@ jobs:
           [[ "$GITHUB_REF_TYPE" != "tag" || "v$v" == "$GITHUB_REF_NAME" ]] \
             || { echo "::error::Tag $GITHUB_REF_NAME does not match package version v$v"; exit 1; }
 
-          curl -sf "https://pypi.org/pypi/swanlab-mcp/$v/json" -o /dev/null && on_pypi=true || on_pypi=false
+          # 用 simple index 判断（按文件列表），比 /pypi/<name>/<ver>/json 的新鲜度高，避免 CDN 缓存导致误判
+          curl -sf https://pypi.org/simple/swanlab-mcp/ | grep -q "swanlab_mcp-${v}-" && on_pypi=true || on_pypi=false
 
           assets=0
           [[ "$GITHUB_REF_TYPE" != "tag" ]] \
@@ -75,6 +76,8 @@ jobs:
         if: steps.state.outputs.on_pypi != 'true'
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+          # 即使上面的判断被缓存拖后腿，uv 也会跳过已存在的文件而不是报错
+          UV_PUBLISH_CHECK_URL: https://pypi.org/simple/swanlab-mcp/
         run: uv publish
 
       # PyPI 已发布但 Release 缺资产时会走到这里补挂，因此仍按 tag 触发
@@ -87,7 +90,7 @@ jobs:
 
           tag="$GITHUB_REF_NAME"
           if gh release view "$tag" > /dev/null 2>&1; then
-            gh release upload "$tag" dist/* --clobber
+            gh release upload "$tag" dist/*.whl --clobber
           else
-            gh release create "$tag" dist/* --title "swanlab-mcp $tag" --generate-notes --verify-tag
+            gh release create "$tag" dist/*.whl --title "swanlab-mcp $tag" --generate-notes --verify-tag
           fi
